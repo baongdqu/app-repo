@@ -56,17 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--file", required=True, type=Path, help="Path to kustomization.yaml")
     parser.add_argument("--tag", required=True, help="Immutable image tag (sha-<short>)")
-    parser.add_argument(
-        "--image",
-        action="append",
-        dest="images",
-        help="Image name to update (defaults to frontend & backend GHCR images)",
-    )
     args = parser.parse_args(argv)
 
-    images = args.images if args.images else DEFAULT_IMAGES
     original = args.file.read_text(encoding="utf-8")
-    updated, changed = update_kustomization_images(original, images, args.tag)
+    updated, changed = update_kustomization_images(original, DEFAULT_IMAGES, args.tag)
 
     if changed:
         args.file.write_text(updated, encoding="utf-8")

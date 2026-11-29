@@ -18,6 +18,9 @@ jobs:
   promote-production:
     name: Open Promotion PR in Infra Repo
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout app-repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +57,7 @@ jobs:
         with:
           repository: baongdqu/infra-repo
           ref: main
+          fetch-depth: 0
           token: ${{ secrets.PAT_INFRA_REPO }}
           path: infra-repo
 
@@ -83,7 +87,8 @@ jobs:
           git -C infra-repo commit -m "chore(prod): promote image tag to ${IMAGE_TAG}" \
             -m "Source ref: ${GITHUB_REF_NAME} (${GITHUB_SHA})" \
             -m "Workflow run: ${SOURCE_RUN_URL}"
-          git -C infra-repo push --force-with-lease origin "${BRANCH}"
+          git -C infra-repo fetch origin "${BRANCH}" 2>/dev/null || true
+          git -C infra-repo push --force origin "${BRANCH}"
 
           cd infra-repo
           EXISTING_PR="$(gh pr list --repo baongdqu/infra-repo --head "${BRANCH}" --state open --json url --jq '.[0].url')"
