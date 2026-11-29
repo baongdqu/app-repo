@@ -1,0 +1,100 @@
+name: Promote to Production (PR)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Immutable sha-<short> Image Tag to promote (leave empty to use current commit sha-<short>)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  promote-production:
+    name: Open Promotion PR in Infra Repo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app-repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve and validate immutable Image Tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+        run: |
+          if [ -n "${INPUT_TAG}" ]; then
+            IMAGE_TAG="${INPUT_TAG}"
+          else
+            IMAGE_TAG="sha-${GITHUB_SHA::7}"
+          fi
+          python3 - <<PY
+          import sys
+          sys.path.insert(0, ".github/scripts")
+          from update_kustomization_tags import validate_image_tag
+          validate_image_tag("${IMAGE_TAG}")
+          PY
+          echo "image_tag=${IMAGE_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify GHCR images exist for tag
+        env:
+          IMAGE_TAG: ${{ steps.resolve.outputs.image_tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker manifest inspect "ghcr.io/baongdqu/app-repo/frontend:${IMAGE_TAG}" >/dev/null
+          docker manifest inspect "ghcr.io/baongdqu/app-repo/backend:${IMAGE_TAG}" >/dev/null
+
+      - name: Checkout infra-repo with scoped PAT
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: baongdqu/infra-repo
+          ref: main
+          token: ${{ secrets.PAT_INFRA_REPO }}
+          path: infra-repo
+
+      - name: Create Promotion PR bumping production overlay
+        env:
+          IMAGE_TAG: ${{ steps.resolve.outputs.image_tag }}
+          GH_TOKEN: ${{ secrets.PAT_INFRA_REPO }}
+          SOURCE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          BRANCH="promote/prod-${IMAGE_TAG}"
+          KUST_FILE="infra-repo/k8s/overlays/production/kustomization.yaml"
+
+          git -C infra-repo config user.name "github-actions[bot]"
+          git -C infra-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git -C infra-repo checkout -b "${BRANCH}"
+          python3 .github/scripts/update_kustomization_tags.py \
+            --file "${KUST_FILE}" \
+            --tag "${IMAGE_TAG}"
+
+          if git -C infra-repo diff --quiet -- k8s/overlays/production/kustomization.yaml; then
+            echo "Production overlay already references ${IMAGE_TAG}; no PR needed."
+            exit 0
+          fi
+
+          git -C infra-repo add k8s/overlays/production/kustomization.yaml
+          git -C infra-repo commit -m "chore(prod): promote image tag to ${IMAGE_TAG}" \
+            -m "Source ref: ${GITHUB_REF_NAME} (${GITHUB_SHA})" \
+            -m "Workflow run: ${SOURCE_RUN_URL}"
+          git -C infra-repo push --force-with-lease origin "${BRANCH}"
+
+          cd infra-repo
+          EXISTING_PR="$(gh pr list --repo baongdqu/infra-repo --head "${BRANCH}" --state open --json url --jq '.[0].url')"
+          if [ -n "${EXISTING_PR}" ]; then
+            echo "Promotion PR already open: ${EXISTING_PR}"
+          else
+            PR_BODY="$(printf 'Automated promotion PR per ADR 0001.\n\n- **Image Tag:** `%s`\n- **Source Ref:** `%s` (`%s`)\n- **Workflow Run:** %s\n\nAfter merging, manually sync `app-production` in ArgoCD.\n' "${IMAGE_TAG}" "${GITHUB_REF_NAME}" "${GITHUB_SHA}" "${SOURCE_RUN_URL}")"
+            gh pr create \
+              --repo baongdqu/infra-repo \
+              --base main \
+              --head "${BRANCH}" \
+              --title "chore(prod): promote frontend & backend to ${IMAGE_TAG}" \
+              --body "${PR_BODY}"
+          fi
