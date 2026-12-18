@@ -1,12 +1,11 @@
-# One-way sync: gooderday1805/ecommerce -> this repository.
+# Manual-only one-way sync: gooderday1805/ecommerce -> this repository.
+# There is intentionally no schedule: run it from Actions -> Sync upstream (one-way)
+# -> Run workflow when a sync is needed.
 # The job only reads from upstream and merges into target main.
 # Existing target-only files (CI workflows, Sonar/Gitleaks config) are preserved.
-# Scheduled runs may be delayed by GitHub; workflow_dispatch triggers it immediately.
 name: Sync upstream (one-way)
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
