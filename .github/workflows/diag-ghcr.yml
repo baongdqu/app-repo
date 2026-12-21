@@ -1,0 +1,39 @@
+name: Diagnose GHCR package visibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INFRA_PAT: ${{ secrets.PAT_INFRA_REPO }}
+    steps:
+      - name: Inspect package names and attempt public visibility
+        shell: bash
+        run: |
+          for svc in fe be; do
+            for pkg in "$svc" "app-repo%2F$svc"; do
+              echo "=== $pkg with GITHUB_TOKEN ==="
+              gh api "/user/packages/container/$pkg" --jq '{name,visibility,repository:.repository.full_name}' 2>&1 | head -c 500 || true
+              echo
+              if [ -n "$INFRA_PAT" ]; then
+                echo "=== $pkg with INFRA_PAT ==="
+                GH_TOKEN="$INFRA_PAT" gh api "/user/packages/container/$pkg" --jq '{name,visibility,repository:.repository.full_name}' 2>&1 | head -c 500 || true
+                echo
+              fi
+              echo "PATCH $pkg with GITHUB_TOKEN:"
+              gh api --method PATCH "/user/packages/container/$pkg" -f visibility=public --jq '{name,visibility}' 2>&1 | head -c 500 || true
+              echo
+              if [ -n "$INFRA_PAT" ]; then
+                echo "PATCH $pkg with INFRA_PAT:"
+                GH_TOKEN="$INFRA_PAT" gh api --method PATCH "/user/packages/container/$pkg" -f visibility=public --jq '{name,visibility}' 2>&1 | head -c 500 || true
+                echo
+              fi
+            done
+          done
