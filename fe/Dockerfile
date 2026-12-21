@@ -14,6 +14,10 @@ RUN npm run build
 # ---------- runtime: chỉ Nginx + file tĩnh, chạy non-root (uid 101), cổng 8080 ----------
 FROM nginxinc/nginx-unprivileged:1.28-alpine
 
+# Cập nhật các gói Alpine có bản vá để giảm CVE trong lớp runtime
+USER root
+RUN apk upgrade --no-cache
+
 # nginx.conf là template: entrypoint của image chạy envsubst → /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
