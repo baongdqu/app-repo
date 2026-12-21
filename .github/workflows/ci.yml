@@ -239,22 +239,26 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:
-          PACKAGE: ${{ matrix.service }}
+          # A container package pushed as ghcr.io/<owner>/app-repo/<service>
+          # is addressed by the API as app-repo%2F<service>. The bare service
+          # name does not exist and made this step warn on every successful run.
+          PACKAGE_API_PATH: app-repo%2F${{ matrix.service }}
+          PACKAGE_NAME: app-repo/${{ matrix.service }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INFRA_PAT: ${{ secrets.PAT_INFRA_REPO }}
         run: |
           set -euo pipefail
           # Repository-scoped GITHUB_TOKEN creates/links the package; try it first.
-          if gh api --method PATCH "/user/packages/container/${PACKAGE}" -f visibility=public --silent 2>/dev/null; then
-            echo "Package ${PACKAGE} visibility set to public."
+          if gh api --method PATCH "/user/packages/container/${PACKAGE_API_PATH}" -f visibility=public --silent 2>/dev/null; then
+            echo "Package ${PACKAGE_NAME} visibility set to public."
             exit 0
           fi
           # Fallback to the existing infra automation PAT if it has packages scope.
-          if [ -n "${INFRA_PAT}" ] && GH_TOKEN="${INFRA_PAT}" gh api --method PATCH "/user/packages/container/${PACKAGE}" -f visibility=public --silent 2>/dev/null; then
-            echo "Package ${PACKAGE} visibility set to public via infra PAT."
+          if [ -n "${INFRA_PAT}" ] && GH_TOKEN="${INFRA_PAT}" gh api --method PATCH "/user/packages/container/${PACKAGE_API_PATH}" -f visibility=public --silent 2>/dev/null; then
+            echo "Package ${PACKAGE_NAME} visibility set to public via infra PAT."
             exit 0
           fi
-          echo "::warning::Could not set GHCR package ${PACKAGE} public automatically; configure imagePullSecret or set package visibility manually."
+          echo "::warning::Could not set GHCR package ${PACKAGE_NAME} public automatically; verify package visibility or set it manually."
 
   update-dev-overlay:
     name: Update Dev Overlay in Infra Repo
