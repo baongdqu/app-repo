@@ -8,8 +8,8 @@ import re
 import sys
 
 DEFAULT_IMAGES = [
-    "ghcr.io/baongdqu/app-repo/frontend",
-    "ghcr.io/baongdqu/app-repo/backend",
+    "ghcr.io/baongdqu/app-repo/fe",
+    "ghcr.io/baongdqu/app-repo/be",
 ]
 
 SHA_TAG_PATTERN = re.compile(r"^sha-[0-9a-f]{7,40}$")
@@ -52,7 +52,7 @@ def update_kustomization_images(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Update frontend/backend newTag in a Kustomize overlay."
+        description="Update fe/be newTag in a Kustomize overlay."
     )
     parser.add_argument("--file", required=True, type=Path, help="Path to kustomization.yaml")
     parser.add_argument("--tag", required=True, help="Immutable image tag (sha-<short>)")

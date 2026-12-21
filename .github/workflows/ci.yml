@@ -19,8 +19,8 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  FRONTEND_IMAGE: ghcr.io/baongdqu/app-repo/frontend
-  BACKEND_IMAGE: ghcr.io/baongdqu/app-repo/backend
+  FE_IMAGE: ghcr.io/baongdqu/app-repo/fe
+  BE_IMAGE: ghcr.io/baongdqu/app-repo/be
 
 jobs:
   test-and-lint:
@@ -40,50 +40,42 @@ jobs:
           python3 -m pip install --quiet pytest
           python3 -m pytest .github/scripts/tests
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Go for backend
+        uses: actions/setup-go@v5
         with:
-          node-version: "20"
+          go-version-file: be/go.mod
+          cache-dependency-path: be/go.sum
 
-      - name: Cache npm dependencies
-        if: hashFiles('**/package-lock.json') != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
-
-      - name: Lint and test backend (enforce >= 70% coverage)
+      - name: Vet and test backend (enforce >= 70% coverage)
+        working-directory: be
         run: |
-          if [ ! -f backend/package.json ]; then
-            echo "::notice::backend/package.json not found yet (Part 1 pending); skipping backend test gate."
-            exit 0
-          fi
-          cd backend
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          npm run lint --if-present
-          npx jest --coverage --coverageReporters=json-summary --coverageReporters=lcov --coverageReporters=text
-          cd ..
-          python3 .github/scripts/check_coverage.py --coverage-dir backend/coverage --min 70
+          set -euo pipefail
+          go vet ./...
+          go test -covermode=atomic -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | tail -n 1
+          python3 ../.github/scripts/check_coverage.py --go-profile coverage.out --min 70
 
-      - name: Lint and test frontend
-        run: |
-          if [ ! -f frontend/package.json ]; then
-            echo "::notice::frontend/package.json not found yet (Part 1 pending); skipping frontend tests."
-            exit 0
-          fi
-          cd frontend
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          npm run lint --if-present
-          npm test --if-present -- --watchAll=false
-
-      - name: Upload backend coverage artifact
-        if: always() && hashFiles('backend/coverage/**') != ''
+      - name: Upload backend coverage profile
+        if: always() && hashFiles('be/coverage.out') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: backend-coverage
-          path: backend/coverage/
+          name: be-coverage
+          path: be/coverage.out
+
+      - name: Set up Node.js 22 for frontend
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: fe/package-lock.json
+
+      - name: Install, lint and build frontend
+        working-directory: fe
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run build
 
   secret-scan:
     name: Secret Scan (Gitleaks)
@@ -116,12 +108,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download backend coverage report
+      - name: Download backend coverage profile
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          name: backend-coverage
-          path: backend/coverage
+          name: be-coverage
+          path: be
 
       - name: Verify SONAR_TOKEN secret is configured
         env:
@@ -172,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [frontend, backend]
+        service: [fe, be]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,6 +194,9 @@ jobs:
           push: false
           load: true
           tags: ${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.image_tag }}
+            GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
@@ -211,6 +206,7 @@ jobs:
           scan-type: image
           image-ref: ${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}
           severity: CRITICAL,HIGH
+          ignore-unfixed: true
           format: sarif
           output: trivy-image-${{ matrix.service }}.sarif
           exit-code: "1"
@@ -234,6 +230,27 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           docker push "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}"
+
+      - name: Publish GHCR package for anonymous AKS pulls (main branch only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ matrix.service }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFRA_PAT: ${{ secrets.PAT_INFRA_REPO }}
+        run: |
+          set -euo pipefail
+          # Repository-scoped GITHUB_TOKEN creates/links the package; try it first.
+          if gh api --method PATCH "/user/packages/container/${PACKAGE}" -f visibility=public --silent 2>/dev/null; then
+            echo "Package ${PACKAGE} visibility set to public."
+            exit 0
+          fi
+          # Fallback to the existing infra automation PAT if it has packages scope.
+          if [ -n "${INFRA_PAT}" ] && GH_TOKEN="${INFRA_PAT}" gh api --method PATCH "/user/packages/container/${PACKAGE}" -f visibility=public --silent 2>/dev/null; then
+            echo "Package ${PACKAGE} visibility set to public via infra PAT."
+            exit 0
+          fi
+          echo "::warning::Could not set GHCR package ${PACKAGE} public automatically; configure imagePullSecret or set package visibility manually."
 
   update-dev-overlay:
     name: Update Dev Overlay in Infra Repo

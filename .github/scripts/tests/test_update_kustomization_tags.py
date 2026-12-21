@@ -23,9 +23,9 @@ resources:
   # - sealed-secret.yaml
 
 images:
-  - name: ghcr.io/baongdqu/app-repo/frontend
+  - name: ghcr.io/baongdqu/app-repo/fe
     newTag: sha-initial
-  - name: ghcr.io/baongdqu/app-repo/backend
+  - name: ghcr.io/baongdqu/app-repo/be
     newTag: sha-initial
 
 patches:
@@ -73,8 +73,8 @@ def test_rejects_non_immutable_or_malformed_tags(bad_tag: str):
 
 def test_raises_when_expected_image_missing():
     incomplete = """images:
-  - name: ghcr.io/baongdqu/app-repo/frontend
+  - name: ghcr.io/baongdqu/app-repo/fe
     newTag: sha-initial
 """
-    with pytest.raises(ValueError, match="backend"):
+    with pytest.raises(ValueError, match="be"):
         update_kustomization_images(incomplete, DEFAULT_IMAGES, "sha-1a2b3c4")

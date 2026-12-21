@@ -49,8 +49,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker manifest inspect "ghcr.io/baongdqu/app-repo/frontend:${IMAGE_TAG}" >/dev/null
-          docker manifest inspect "ghcr.io/baongdqu/app-repo/backend:${IMAGE_TAG}" >/dev/null
+          docker manifest inspect "ghcr.io/baongdqu/app-repo/fe:${IMAGE_TAG}" >/dev/null
+          docker manifest inspect "ghcr.io/baongdqu/app-repo/be:${IMAGE_TAG}" >/dev/null
 
       - name: Checkout infra-repo with scoped PAT
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,6 +100,6 @@ jobs:
               --repo baongdqu/infra-repo \
               --base main \
               --head "${BRANCH}" \
-              --title "chore(prod): promote frontend & backend to ${IMAGE_TAG}" \
+              --title "chore(prod): promote fe & be to ${IMAGE_TAG}" \
               --body "${PR_BODY}"
           fi
