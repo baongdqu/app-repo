@@ -41,7 +41,7 @@ jobs:
           python3 -m pytest .github/scripts/tests
 
       - name: Set up Go for backend
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: be/go.mod
           cache-dependency-path: be/go.sum
