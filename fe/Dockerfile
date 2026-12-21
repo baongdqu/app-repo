@@ -12,7 +12,7 @@ COPY . .
 RUN npm run build
 
 # ---------- runtime: chỉ Nginx + file tĩnh, chạy non-root (uid 101), cổng 8080 ----------
-FROM nginxinc/nginx-unprivileged:1.28-alpine
+FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24
 
 # Cập nhật các gói Alpine có bản vá để giảm CVE trong lớp runtime
 USER root
