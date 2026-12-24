@@ -3,9 +3,13 @@ import type { Category, OrderStatus } from './api'
 /** Tiền VND – số nguyên, format theo vi-VN. */
 export const vnd = (n: number) => `${n.toLocaleString('vi-VN')} ₫`
 
+/** UTC → giờ của người dùng, dạng `15:30, 24/11/2026`. */
 export const dateTime = (iso: string) => {
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+  if (Number.isNaN(d.getTime())) return ''
+  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const date = d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return `${time}, ${date}`
 }
 
 export const CATEGORIES: Category[] = ['keyboard', 'switch', 'keycap']
@@ -33,6 +37,15 @@ export const NEXT_STATUS: Record<OrderStatus, OrderStatus[]> = {
   SHIPPING: ['DONE'],
   DONE: [],
   CANCELLED: [],
+}
+
+/** Chữ trên nút chuyển đơn sang trạng thái tương ứng. */
+export const STATUS_ACTION: Record<OrderStatus, string> = {
+  PENDING: '',
+  CONFIRMED: 'Xác nhận',
+  SHIPPING: 'Bắt đầu giao',
+  DONE: 'Hoàn tất',
+  CANCELLED: 'Hủy đơn',
 }
 
 export const ORDER_FLOW: OrderStatus[] = ['PENDING', 'CONFIRMED', 'SHIPPING', 'DONE']

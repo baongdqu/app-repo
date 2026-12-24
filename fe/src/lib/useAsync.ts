@@ -15,9 +15,9 @@ interface Result<T> {
 
 /**
  * Gọi hàm async mỗi khi deps (giá trị primitive) đổi.
- * Giữ data cũ trong lúc tải lại; bỏ kết quả của lần gọi đã lỗi thời (tránh race).
+ * Giữ data cũ trong lúc tải lại; hủy request cũ khi deps đổi (AbortController).
  */
-export function useAsync<T>(fn: () => Promise<T>, deps: (string | number | boolean | undefined)[]): AsyncState<T> {
+export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: (string | number | boolean | undefined)[]): AsyncState<T> {
   const [tick, setTick] = useState(0)
   const key = JSON.stringify([...deps, tick])
   const [res, setRes] = useState<Result<T>>({ key: '' })
@@ -28,13 +28,13 @@ export function useAsync<T>(fn: () => Promise<T>, deps: (string | number | boole
   })
 
   useEffect(() => {
-    let alive = true
+    const ctl = new AbortController()
     fnRef
-      .current()
-      .then((data) => alive && setRes({ key, data }))
-      .catch((error) => alive && setRes((r) => ({ key, data: r.data, error })))
+      .current(ctl.signal)
+      .then((data) => !ctl.signal.aborted && setRes({ key, data }))
+      .catch((error) => !ctl.signal.aborted && setRes((r) => ({ key, data: r.data, error })))
     return () => {
-      alive = false
+      ctl.abort()
     }
   }, [key])
 

@@ -1,235 +1,259 @@
-import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
-import { api, ApiError, type Category, type Product, type ProductInput } from '../lib/api'
+import { useState } from 'react'
+import { api, ApiError, type Product } from '../lib/api'
 import { CATEGORIES, CATEGORY_LABEL, vnd } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useAsync } from '../lib/useAsync'
-import { CategoryTag, Empty, ErrorState, Modal, Pagination, Spinner } from '../components/ui'
+import { useListParams } from '../lib/useListParams'
+import { useMedia } from '../lib/useMedia'
+import { ConfirmDialog } from '../components/Dialog'
+import { ProductForm } from '../components/ProductForm'
+import {
+  Button,
+  CategoryTag,
+  FilterKeys,
+  IconButton,
+  LoadError,
+  Notice,
+  Pagination,
+  ProductImage,
+  RowsSkeleton,
+  SearchBox,
+  StockNote,
+} from '../components/ui'
 
-const EMPTY: ProductInput = { name: '', category: 'keyboard', brand: '', description: '', price: 0, stock: 0, image_url: '' }
+const FILTERS = [{ value: '', label: 'Tất cả' }, ...CATEGORIES.map((c) => ({ value: c as string, label: CATEGORY_LABEL[c] }))]
+const rowClass = (stock: number) => (stock <= 0 ? 'row-out' : stock <= 5 ? 'row-low' : '')
+
+interface ListProps {
+  items: Product[]
+  onEdit: (p: Product) => void
+  onRemove: (p: Product) => void
+}
 
 export function AdminProducts() {
-  const [page, setPage] = useState(1)
-  const [category, setCategory] = useState('')
-  const [q, setQ] = useState('')
-  const [draftQ, setDraftQ] = useState('')
+  const list = useListParams()
+  const category = list.get('category', CATEGORIES)
+  const q = list.get('q').slice(0, 100)
+  const { page } = list
   const { data, error, loading, reload } = useAsync(
-    () => api.listProducts({ page, size: 20, category, q }),
+    (signal) => api.listProducts({ page, size: 20, category, q }, signal),
     [page, category, q],
   )
-  const [editing, setEditing] = useState<Product | 'new' | null>(null)
-  const [busy, setBusy] = useState<number>()
+  const [editing, setEditing] = useState<Product | 'new'>()
+  const [removing, setRemoving] = useState<Product>()
+  const [busy, setBusy] = useState(false)
   const toast = useToast()
+  const wide = useMedia('(min-width: 1024px)')
 
   const remove = async (p: Product) => {
-    if (!confirm(`Xóa "${p.name}"? Thao tác này không hoàn tác được.`)) return
-    setBusy(p.id)
+    setBusy(true)
     try {
       await api.deleteProduct(p.id)
-      toast.success(`Đã xóa "${p.name}"`)
-      // Xóa món cuối của trang → lùi một trang
-      if (data && data.items.length === 1 && page > 1) setPage(page - 1)
+      toast.show(
+        <>
+          Đã xóa <strong>{p.name}</strong>.
+        </>,
+      )
+      // Xóa mục cuối cùng của một trang thì lùi về trang trước
+      if (data?.items.length === 1 && page > 1) list.setPage(page - 1)
       else reload()
     } catch (e) {
-      toast.error(e)
+      const code = e instanceof ApiError ? e.code : ''
+      if (code === 'PRODUCT_IN_USE') {
+        toast.show(
+          <>
+            Không xóa được <strong>{p.name}</strong> vì sản phẩm đã có trong đơn hàng. Sản phẩm vẫn còn.
+          </>,
+          'warn',
+        )
+      } else {
+        toast.error(e)
+        if (code === 'NOT_FOUND') reload()
+      }
     } finally {
-      setBusy(undefined)
+      setBusy(false)
+      setRemoving(undefined)
     }
   }
 
+  const addButton = (
+    <Button icon="plus" className="btn-add" onClick={() => setEditing('new')}>
+      Thêm sản phẩm
+    </Button>
+  )
+  const props = data && { items: data.items, onEdit: setEditing, onRemove: setRemoving }
+
   return (
-    <>
+    <div className="page">
       <div className="page-head">
-        <h1 className="page-title">Quản lý sản phẩm</h1>
-        <button className="btn btn-primary" onClick={() => setEditing('new')}>
-          + Thêm sản phẩm
-        </button>
+        <h1 className="page-title">Sản phẩm</h1>
+        {addButton}
       </div>
-
       <div className="toolbar">
-        <select
-          aria-label="Lọc theo loại"
-          value={category}
-          onChange={(e) => {
-            setCategory(e.target.value)
-            setPage(1)
-          }}
-        >
-          <option value="">Tất cả loại</option>
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {CATEGORY_LABEL[c]}
-            </option>
-          ))}
-        </select>
-        <form
-          className="search"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setQ(draftQ.trim())
-            setPage(1)
-          }}
-        >
-          <input type="search" placeholder="Tìm theo tên…" aria-label="Tìm sản phẩm" maxLength={100} value={draftQ} onChange={(e) => setDraftQ(e.target.value)} />
-          <button className="btn btn-dark btn-sm">Tìm</button>
-        </form>
+        <FilterKeys label="Loại sản phẩm" value={category} options={FILTERS} href={(v) => list.href({ category: v })} />
+        <SearchBox value={q} onSearch={(v) => list.update({ q: v })} />
       </div>
 
-      {loading && !data ? (
-        <Spinner />
-      ) : error ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : data && data.items.length === 0 ? (
-        <Empty title="Chưa có sản phẩm" />
+      {error ? (
+        <LoadError error={error} what="Danh sách sản phẩm" onRetry={reload} />
+      ) : !data || !props ? (
+        <RowsSkeleton />
+      ) : data.items.length > 0 ? (
+        <>
+          <p className="muted" role="status">
+            {summary(data.total, data.items)}
+          </p>
+          <div className={loading ? 'is-loading' : undefined}>{wide ? <ProductTable {...props} /> : <ProductCards {...props} />}</div>
+          <Pagination page={data.page} size={data.size} total={data.total} onChange={list.setPage} />
+        </>
+      ) : data.total > 0 ? (
+        <Notice title="Trang này không có sản phẩm" text="Danh sách đã ngắn lại. Bạn quay về trang đầu nhé.">
+          <Button onClick={() => list.setPage(1)}>Về trang đầu</Button>
+        </Notice>
+      ) : q || category ? (
+        <Notice title="Không tìm thấy sản phẩm nào" text="Thử tên khác hoặc xóa bộ lọc.">
+          <Button icon="x" onClick={list.reset}>
+            Xóa bộ lọc
+          </Button>
+        </Notice>
       ) : (
-        data && (
-          <div className={`panel panel-flush table-wrap ${loading ? 'is-loading' : ''}`}>
-            <table className="table table-admin">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Tên</th>
-                  <th>Loại</th>
-                  <th className="right">Giá</th>
-                  <th className="right">Tồn kho</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((p) => (
-                  <tr key={p.id}>
-                    <td className="muted mono">{p.id}</td>
-                    <td>
-                      <Link to={`/products/${p.id}`}>{p.name}</Link>
-                      {p.brand && <div className="muted small">{p.brand}</div>}
-                    </td>
-                    <td>
-                      <CategoryTag category={p.category} />
-                    </td>
-                    <td className="right nowrap">{vnd(p.price)}</td>
-                    <td className={`right ${p.stock === 0 ? 'text-danger' : p.stock <= 5 ? 'text-warn' : ''}`}>{p.stock}</td>
-                    <td className="right nowrap">
-                      <button className="btn btn-ghost btn-sm" onClick={() => setEditing(p)}>
-                        Sửa
-                      </button>
-                      <button className="btn btn-danger btn-sm" disabled={busy === p.id} onClick={() => remove(p)}>
-                        Xóa
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
+        <Notice title="Chưa có sản phẩm nào" text="Thêm sản phẩm đầu tiên để bắt đầu bán hàng.">
+          {addButton}
+        </Notice>
       )}
-      {data && <Pagination page={data.page} size={data.size} total={data.total} onChange={setPage} />}
 
       {editing && (
         <ProductForm
           product={editing === 'new' ? undefined : editing}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null)
+          onClose={() => setEditing(undefined)}
+          onSaved={(p) => {
+            setEditing(undefined)
+            toast.show(
+              <>
+                Đã lưu <strong>{p.name}</strong>.
+              </>,
+            )
             reload()
           }}
         />
       )}
-    </>
+      {removing && (
+        <ConfirmDialog
+          title="Xóa sản phẩm này?"
+          keepLabel="Hủy"
+          confirmLabel="Xóa sản phẩm"
+          icon="trash"
+          busy={busy}
+          onClose={() => setRemoving(undefined)}
+          onConfirm={() => void remove(removing)}
+        >
+          <strong>{removing.name}</strong> sẽ biến mất khỏi cửa hàng. Bạn không thể hoàn tác thao tác này.
+        </ConfirmDialog>
+      )}
+    </div>
   )
 }
 
-function ProductForm({ product, onClose, onSaved }: { product?: Product; onClose: () => void; onSaved: () => void }) {
-  const [v, setV] = useState<ProductInput>(() =>
-    product
-      ? {
-          name: product.name,
-          category: product.category,
-          brand: product.brand,
-          description: product.description,
-          price: product.price,
-          stock: product.stock,
-          image_url: product.image_url,
-        }
-      : EMPTY,
-  )
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string>()
-  const toast = useToast()
+function summary(total: number, items: Product[]) {
+  const out = items.filter((p) => p.stock <= 0).length
+  const low = items.filter((p) => p.stock > 0 && p.stock <= 5).length
+  const notes = [low && `${low} sắp hết`, out && `${out} đã hết hàng`].filter(Boolean)
+  return `${total} sản phẩm${notes.length ? `, trong đó ${notes.join(' và ')} ở trang này` : ''}`
+}
 
-  const set = <K extends keyof ProductInput>(k: K, val: ProductInput[K]) => setV((x) => ({ ...x, [k]: val }))
-  const int = (s: string) => Math.max(0, Math.trunc(Number(s)) || 0)
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-    setError(undefined)
-    const body: ProductInput = { ...v, name: v.name.trim(), brand: v.brand.trim(), image_url: v.image_url.trim() }
-    try {
-      if (product) await api.updateProduct(product.id, body)
-      else await api.createProduct(body)
-      toast.success(product ? 'Đã lưu thay đổi' : 'Đã thêm sản phẩm')
-      onSaved()
-    } catch (err) {
-      setError(err instanceof ApiError ? err.display : 'Có lỗi xảy ra')
-    } finally {
-      setSaving(false)
-    }
-  }
-
+function ProductTable({ items, onEdit, onRemove }: ListProps) {
   return (
-    <Modal title={product ? `Sửa sản phẩm #${product.id}` : 'Thêm sản phẩm'} onClose={onClose}>
-      <form className="form-grid" onSubmit={submit}>
-        <label className="span-2">
-          Tên sản phẩm
-          <input required maxLength={200} value={v.name} onChange={(e) => set('name', e.target.value)} autoFocus />
-        </label>
-        <label>
-          Loại
-          <select value={v.category} onChange={(e) => set('category', e.target.value as Category)}>
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {CATEGORY_LABEL[c]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Thương hiệu
-          <input maxLength={100} value={v.brand} onChange={(e) => set('brand', e.target.value)} />
-        </label>
-        <label>
-          Giá (VND)
-          <input required type="number" min={0} step={1000} value={v.price} onChange={(e) => set('price', int(e.target.value))} />
-          <span className="muted small">{vnd(v.price)}</span>
-        </label>
-        <label>
-          Tồn kho
-          <input required type="number" min={0} step={1} value={v.stock} onChange={(e) => set('stock', int(e.target.value))} />
-        </label>
-        <label className="span-2">
-          URL ảnh
-          <input type="url" maxLength={500} placeholder="https://…" value={v.image_url} onChange={(e) => set('image_url', e.target.value)} />
-        </label>
-        <label className="span-2">
-          Mô tả
-          <textarea rows={4} maxLength={5000} value={v.description} onChange={(e) => set('description', e.target.value)} />
-        </label>
-        {error && (
-          <div className="form-error span-2" role="alert">
-            {error}
+    <table className="table">
+      <thead>
+        <tr>
+          <th scope="col">Ảnh</th>
+          <th scope="col">Mã</th>
+          <th scope="col">Tên</th>
+          <th scope="col">Thương hiệu</th>
+          <th scope="col">Loại</th>
+          <th scope="col" className="num">
+            Giá
+          </th>
+          <th scope="col">Tồn kho</th>
+          <th scope="col" className="num">
+            Thao tác
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((p) => (
+          <tr key={p.id} className={rowClass(p.stock)}>
+            <td>
+              <Thumb p={p} />
+            </td>
+            <td>#{p.id}</td>
+            <th scope="row">{p.name}</th>
+            <td>{p.brand}</td>
+            <td>
+              <CategoryTag category={p.category} />
+            </td>
+            <td className="num">{vnd(p.price)}</td>
+            <td className="stock-cell">
+              <strong>{p.stock.toLocaleString('vi-VN')}</strong>
+              <StockNote stock={p.stock} />
+            </td>
+            <td>
+              <Actions p={p} onEdit={onEdit} onRemove={onRemove} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function ProductCards({ items, onEdit, onRemove }: ListProps) {
+  return (
+    <ul className="admin-cards">
+      {items.map((p) => (
+        <li key={p.id} className={`admin-card ${rowClass(p.stock)}`}>
+          <div className="admin-card-top">
+            <Thumb p={p} />
+            <div>
+              <span className="fine">
+                #{p.id}
+                {p.brand && ` · ${p.brand}`}
+              </span>
+              <div>
+                <strong>{p.name}</strong>
+              </div>
+            </div>
           </div>
-        )}
-        <div className="span-2 row row-end">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Hủy
-          </button>
-          <button className="btn btn-primary" disabled={saving}>
-            {saving ? 'Đang lưu…' : 'Lưu'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+          <div className="between">
+            <CategoryTag category={p.category} />
+            <strong>{vnd(p.price)}</strong>
+          </div>
+          <div className="between">
+            <span className="stock-line">
+              <strong>{p.stock.toLocaleString('vi-VN')}</strong>
+              <StockNote stock={p.stock} />
+            </span>
+            <Actions p={p} onEdit={onEdit} onRemove={onRemove} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Thumb({ p }: { p: Product }) {
+  return (
+    <div className="thumb thumb-row">
+      <ProductImage src={p.image_url} alt="" category={p.category} />
+    </div>
+  )
+}
+
+function Actions({ p, onEdit, onRemove }: { p: Product } & Pick<ListProps, 'onEdit' | 'onRemove'>) {
+  return (
+    <div className="row-actions">
+      <IconButton icon="edit" label={`Sửa ${p.name}`} onClick={() => onEdit(p)} />
+      <IconButton icon="trash" label={`Xóa ${p.name}`} className="icon-btn-danger" onClick={() => onRemove(p)} />
+    </div>
   )
 }

@@ -1,145 +1,244 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { api } from '../lib/api'
+import { api, ApiError, type Order } from '../lib/api'
 import { dateTime, ORDER_CODE_RE, ORDER_FLOW, STATUS_LABEL, vnd } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useAsync } from '../lib/useAsync'
-import { ErrorState, Spinner, StatusBadge } from '../components/ui'
+import { Icon, type IconName } from '../components/Icon'
+import { Button, Field, Flower, LinkButton, LoadError, Loading, Notice, Skeleton, StatusBadge, Ticket } from '../components/ui'
+import { Total } from './Cart'
+
+const EXAMPLE = 'KB-20261124-1A2B3C4D'
 
 export function OrderLookup() {
   const [code, setCode] = useState('')
-  const [hint, setHint] = useState<string>()
+  const [bad, setBad] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
+
   return (
-    <div className="lookup">
-      <h1 className="page-title">Tra cứu đơn hàng</h1>
-      <p className="muted">Nhập mã đơn bạn nhận được sau khi đặt hàng (dạng KB-20261124-1A2B3C4D).</p>
-      <form
-        className="search search-lg"
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const c = code.trim().toUpperCase()
-          if (!c) return
-          if (!ORDER_CODE_RE.test(c)) return setHint('Mã đơn chưa đúng định dạng KB-YYYYMMDD-XXXXXXXX')
-          navigate(`/orders/${c}`)
-        }}
-      >
-        <input
-          className="mono"
-          placeholder="KB-…"
-          aria-label="Mã đơn hàng"
-          value={code}
-          onChange={(e) => {
-            setCode(e.target.value)
-            setHint(undefined)
-          }}
-          autoFocus
-        />
-        <button className="btn btn-primary">Tra cứu</button>
-      </form>
-      {hint && <p className="text-warn small">{hint}</p>}
+    <div className="page page-center">
+      <div className="lookup">
+        <Flower mood="happy" size={190} />
+        <Ticket
+          top={
+            <>
+              <h1>Đơn của bạn đến đâu rồi?</h1>
+              <p className="muted">Nhập mã đơn bạn nhận được sau khi đặt hàng.</p>
+            </>
+          }
+        >
+          <form
+            className="form-stack"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              const c = code.replace(/\s/g, '').toUpperCase()
+              if (ORDER_CODE_RE.test(c)) return navigate(`/orders/${c}`)
+              setBad(true)
+              input.current?.focus()
+            }}
+          >
+            <Field
+              label="Mã đơn"
+              hint={`Mã gồm KB, ngày đặt và 8 ký tự, ví dụ ${EXAMPLE}.`}
+              error={bad ? `Mã đơn chưa đúng định dạng. Mã có dạng ${EXAMPLE}.` : undefined}
+            >
+              {(p) => (
+                <input
+                  {...p}
+                  ref={input}
+                  placeholder={EXAMPLE}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value)
+                    setBad(false)
+                  }}
+                />
+              )}
+            </Field>
+            <Button type="submit" size="lg" block icon="search">
+              Tra cứu
+            </Button>
+          </form>
+        </Ticket>
+      </div>
     </div>
   )
 }
 
 export function OrderDetail() {
   const code = useParams().code ?? ''
+  return (
+    <div className="page">
+      <OrderLoader key={code} code={code} />
+    </div>
+  )
+}
+
+function OrderLoader({ code }: { code: string }) {
+  const { data, error, loading, reload } = useAsync((signal) => api.getOrder(code, signal), [code])
+
+  if (error instanceof ApiError && error.code === 'NOT_FOUND') {
+    return (
+      <Notice title="Không tìm thấy đơn hàng" text={`Kiểm tra lại mã đơn. Mã có dạng ${EXAMPLE}.`}>
+        <LinkButton to="/orders">Nhập lại mã</LinkButton>
+      </Notice>
+    )
+  }
+  if (error) return <LoadError error={error} what="Đơn hàng" onRetry={reload} />
+  if (!data) return <OrderSkeleton />
+  return <OrderView o={data} loading={loading} onReload={reload} />
+}
+
+function OrderView({ o, loading, onReload }: { o: Order; loading: boolean; onReload: () => void }) {
   const justCreated = (useLocation().state as { justCreated?: boolean } | null)?.justCreated
-  const { data: o, error, loading, reload } = useAsync(() => api.getOrder(code), [code])
+  const codeRef = useRef<HTMLHeadingElement>(null)
   const toast = useToast()
 
-  if (loading && !o) return <Spinner label="Đang tải đơn hàng…" />
-  if (error || !o)
-    return (
-      <ErrorState error={error} onRetry={reload}>
-        <Link to="/orders" className="btn btn-ghost">
-          ← Tra cứu mã khác
-        </Link>
-      </ErrorState>
-    )
-
-  const step = ORDER_FLOW.indexOf(o.status)
-  const copy = () =>
-    navigator.clipboard?.writeText(o.code).then(
-      () => toast.success('Đã sao chép mã đơn'),
-      () => undefined,
-    )
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(o.code)
+      toast.show('Đã sao chép mã đơn.', 'copy')
+    } catch {
+      // Clipboard API chỉ có trên HTTPS hoặc localhost → chọn sẵn mã để tự sao chép
+      if (codeRef.current) window.getSelection()?.selectAllChildren(codeRef.current)
+      toast.show('Mã đơn đã được chọn sẵn. Bạn sao chép bằng Ctrl + C hoặc nhấn giữ nhé.', 'copy')
+    }
+  }
 
   return (
-    <div className="order">
+    <>
       {justCreated && (
-        <div className="success-banner">
-          <strong>Cảm ơn bạn đã đặt hàng!</strong> Hãy lưu lại mã đơn <code>{o.code}</code> để tra cứu.
+        <div className="thanks halftone">
+          <Flower mood="happy" />
+          <div>
+            <h2>Cảm ơn bạn đã đặt hàng!</h2>
+            <p>
+              <strong>Hãy lưu lại mã đơn bên dưới.</strong> Đây là cách duy nhất để bạn tra cứu đơn hàng này.
+            </p>
+          </div>
         </div>
       )}
-      <div className="order-head">
-        <div>
-          <p className="eyebrow">Đơn hàng</p>
-          <h1 className="mono">
-            {o.code}{' '}
-            <button className="btn btn-ghost btn-sm" onClick={copy} aria-label="Sao chép mã đơn">
-              Sao chép
-            </button>
-          </h1>
-          <p className="muted">Đặt lúc {dateTime(o.created_at)}</p>
-        </div>
-        <div className="row">
-          <StatusBadge status={o.status} />
-          <button className="btn btn-ghost btn-sm" onClick={reload} disabled={loading}>
-            ↻ Cập nhật
-          </button>
-        </div>
-      </div>
 
-      {o.status === 'CANCELLED' ? (
-        <div className="panel muted">Đơn hàng đã bị hủy. Tồn kho đã được hoàn lại.</div>
-      ) : (
-        <ol className="steps">
-          {ORDER_FLOW.map((s, i) => (
-            <li key={s} className={i <= step ? 'step-done' : ''} aria-current={i === step ? 'step' : undefined}>
-              <span className="step-dot">{i < step || o.status === 'DONE' ? '✓' : i + 1}</span>
-              {STATUS_LABEL[s]}
-            </li>
-          ))}
-        </ol>
-      )}
+      <section className="panel" aria-label="Trạng thái đơn hàng">
+        <div className="order-head">
+          <div className="order-id">
+            <span className="muted">Mã đơn</span>
+            <h1 ref={codeRef}>{o.code}</h1>
+            <span>
+              <StatusBadge status={o.status} />
+              <span>Đặt lúc {dateTime(o.created_at)}</span>
+            </span>
+          </div>
+          <div className="order-actions">
+            <Button variant="buy" size="sm" icon="copy" onClick={copy}>
+              Sao chép mã
+            </Button>
+            <Button variant="secondary" size="sm" icon="refresh" onClick={onReload} busy={loading}>
+              Cập nhật
+            </Button>
+          </div>
+        </div>
+        {o.status === 'CANCELLED' ? <Cancelled /> : <Steps status={o.status} />}
+      </section>
 
-      <div className="order-grid">
+      <div className="columns">
         <section className="panel">
           <h2>Sản phẩm</h2>
-          <table className="table">
-            <tbody>
-              {o.items.map((it) => (
-                <tr key={it.product_id}>
-                  <td>
-                    <Link to={`/products/${it.product_id}`}>{it.product_name}</Link>
-                    <div className="muted small">
-                      {vnd(it.unit_price)} × {it.quantity}
-                    </div>
-                  </td>
-                  <td className="right">{vnd(it.unit_price * it.quantity)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>Tổng cộng</td>
-                <td className="right price">{vnd(o.total)}</td>
-              </tr>
-            </tfoot>
-          </table>
+          <ul className="order-items">
+            {o.items.map((it) => (
+              <li key={it.product_id}>
+                <span className="times">×{it.quantity}</span>
+                <div>
+                  <Link to={`/products/${it.product_id}`}>{it.product_name}</Link>
+                  {vnd(it.unit_price)} / cái
+                </div>
+                <strong>{vnd(it.unit_price * it.quantity)}</strong>
+              </li>
+            ))}
+          </ul>
+          <Total value={o.total} />
         </section>
         <section className="panel">
-          <h2>Giao tới</h2>
-          <p>
-            <strong>{o.customer_name}</strong>
-          </p>
-          <p className="muted">{o.phone}</p>
-          <p className="muted pre-line">{o.address}</p>
-          <p className="muted small">Thanh toán khi nhận hàng (COD)</p>
+          <h2>Người nhận</h2>
+          <dl className="facts">
+            <div>
+              <dt>Họ tên</dt>
+              <dd>{o.customer_name}</dd>
+            </div>
+            <div>
+              <dt>Số điện thoại</dt>
+              <dd>{o.phone}</dd>
+            </div>
+            <div>
+              <dt>Địa chỉ</dt>
+              <dd>{o.address}</dd>
+            </div>
+            <div>
+              <dt>Thanh toán</dt>
+              <dd>Khi nhận hàng (COD)</dd>
+            </div>
+          </dl>
         </section>
       </div>
+    </>
+  )
+}
+
+const STEP_ICON: IconName[] = ['clock', 'check', 'truck', 'home']
+
+function Steps({ status }: { status: Order['status'] }) {
+  const now = ORDER_FLOW.indexOf(status)
+  return (
+    <ol className="steps" aria-label="Tiến trình đơn hàng">
+      {ORDER_FLOW.map((s, i) => (
+        <li key={s} className={i < now ? 'done' : undefined} aria-current={i === now ? 'step' : undefined}>
+          <span className="step-key" aria-hidden="true">
+            <Icon name={i < now ? 'check' : STEP_ICON[i]} size={28} />
+          </span>
+          <span className="step-text">
+            {STATUS_LABEL[s]}
+            <small>{i < now ? 'Đã qua' : i === now ? 'Hiện tại' : 'Sắp tới'}</small>
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function Cancelled() {
+  return (
+    <div className="cancelled">
+      <span className="step-key" aria-hidden="true">
+        <Icon name="x" size={24} />
+      </span>
+      <div>
+        <strong>Đơn này đã hủy</strong>
+        <p>Đơn sẽ không được giao và bạn không phải trả tiền.</p>
+      </div>
     </div>
+  )
+}
+
+function OrderSkeleton() {
+  return (
+    <Loading>
+      <div className="sk-stack">
+        <Skeleton className="sk-pill" />
+        <Skeleton />
+        <div className="sk-steps">
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+        </div>
+        <Skeleton className="sk-pill" />
+        <Skeleton className="sk-pill" />
+      </div>
+    </Loading>
   )
 }

@@ -1,123 +1,164 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
-import { api, ApiError, errorText } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { useCart } from '../lib/cart'
 import { vnd } from '../lib/format'
-import { useToast } from '../lib/toast'
-import { Summary } from './Cart'
+import { Icon } from '../components/Icon'
+import { Alert, Button, Field, ProductImage, Ticket } from '../components/ui'
+import { Total } from './Cart'
 
 const PHONE_RE = /^[0-9+\-\s]{8,20}$/ // khớp phoneRe ở backend
 
 type Form = { customer_name: string; phone: string; address: string }
+type Errors = Partial<Record<keyof Form, string>>
+
+function validate(f: Form): Errors {
+  const e: Errors = {}
+  if (!f.customer_name) e.customer_name = 'Nhập họ tên của bạn.'
+  if (!PHONE_RE.test(f.phone)) e.phone = 'Số điện thoại dài 8 đến 20 ký tự, chỉ gồm số, dấu +, dấu - và khoảng trắng.'
+  if (!f.address) e.address = 'Nhập địa chỉ nhận hàng.'
+  return e
+}
 
 export function Checkout() {
   const cart = useCart()
-  const toast = useToast()
   const navigate = useNavigate()
   const [form, setForm] = useState<Form>({ customer_name: '', phone: '', address: '' })
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<ApiError | string>()
-  const [done, setDone] = useState(false)
+  const [errors, setErrors] = useState<Errors>({})
+  const [failure, setFailure] = useState<unknown>()
+  const [phase, setPhase] = useState<'edit' | 'sending' | 'done'>('edit')
+  const sending = useRef(false) // chặn bấm đúp ngay cả trước khi React vẽ lại nút
 
-  // Giỏ trống (và không phải vừa đặt xong) → quay về giỏ
-  if (cart.lines.length === 0 && !done) return <Navigate to="/cart" replace />
+  // Giỏ trống hoặc chưa đặt được (trừ lúc vừa đặt xong) → về giỏ, nơi có nói rõ lý do
+  if (phase !== 'done' && (cart.lines.length === 0 || cart.blocked)) return <Navigate to="/cart" replace />
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const body = {
-      customer_name: form.customer_name.trim(),
-      phone: form.phone.trim(),
-      address: form.address.trim(),
-      items: cart.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity })),
+    if (sending.current) return
+    const body = { customer_name: form.customer_name.trim(), phone: form.phone.trim(), address: form.address.trim() }
+    const errs = validate(body)
+    setErrors(errs)
+    const first = Object.keys(errs)[0]
+    if (first) {
+      const el = e.currentTarget.elements.namedItem(first)
+      if (el instanceof HTMLElement) el.focus()
+      return
     }
-    if (!body.customer_name || !body.address) return setError('Vui lòng nhập đầy đủ họ tên và địa chỉ')
-    if (!PHONE_RE.test(body.phone)) return setError('Số điện thoại không hợp lệ (8–20 chữ số)')
 
-    setError(undefined)
-    setSubmitting(true)
+    sending.current = true
+    setPhase('sending')
+    setFailure(undefined)
     try {
-      const order = await api.createOrder(body)
-      setDone(true)
+      const items = cart.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity }))
+      const order = await api.createOrder({ ...body, items })
+      setPhase('done')
       cart.clear()
-      toast.success(`Đặt hàng thành công! Mã đơn ${order.code}`)
       navigate(`/orders/${order.code}`, { state: { justCreated: true }, replace: true })
     } catch (err) {
-      // Lỗi hiện ngay ở form (vd "Không đủ hàng: …") để khách sửa giỏ; toast kèm request_id.
-      setError(err instanceof ApiError ? err : errorText(err))
-      toast.error(err)
+      setFailure(err)
+      setPhase('edit')
     } finally {
-      setSubmitting(false)
+      sending.current = false
     }
   }
 
   const field = (k: keyof Form) => ({
+    name: k,
     value: form[k],
-    onChange: (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value })),
+    readOnly: phase === 'sending',
+    onChange: (e: { target: { value: string } }) => {
+      setForm((f) => ({ ...f, [k]: e.target.value }))
+      setErrors((x) => ({ ...x, [k]: undefined }))
+    },
   })
 
-  const apiErr = error instanceof ApiError ? error : undefined
+  const retry = failure !== undefined && !(failure instanceof ApiError && failure.status >= 400 && failure.status < 500)
 
   return (
-    <>
-      <nav className="breadcrumb" aria-label="Breadcrumb">
-        <Link to="/cart">Giỏ hàng</Link>
-        <span>/</span>
-        <span aria-current="page">Đặt hàng</span>
-      </nav>
-      <h1 className="page-title">Thông tin đặt hàng</h1>
-
-      <div className="two-col">
-        <form className="panel form-stack" onSubmit={submit} noValidate>
-          <h2>Giao tới</h2>
-          <label>
-            Họ và tên
-            <input required maxLength={100} autoComplete="name" placeholder="Nguyễn Văn A" {...field('customer_name')} />
-          </label>
-          <label>
-            Số điện thoại
-            <input required type="tel" maxLength={20} autoComplete="tel" placeholder="0901 234 567" {...field('phone')} />
-          </label>
-          <label>
-            Địa chỉ nhận hàng
-            <textarea required maxLength={500} rows={3} autoComplete="street-address" placeholder="Số nhà, đường, phường, quận, tỉnh/thành" {...field('address')} />
-          </label>
-
-          {error && (
-            <div className="form-error" role="alert">
-              <div>{typeof error === 'string' ? error : error.display}</div>
-              {apiErr?.code === 'OUT_OF_STOCK' && (
-                <div className="small">
-                  Vui lòng <Link to="/cart">giảm số lượng trong giỏ</Link> rồi thử lại.
-                </div>
-              )}
-              {apiErr?.requestId && <code className="small">request_id: {apiErr.requestId}</code>}
+    <div className="page">
+      <h1 className="page-title">Đặt hàng</h1>
+      <form className="columns" onSubmit={submit} noValidate>
+        <section className="panel checkout-panel">
+          <h2>Người nhận</h2>
+          <Field label="Họ tên" error={errors.customer_name}>
+            {(p) => <input {...p} {...field('customer_name')} maxLength={100} autoComplete="name" placeholder="Ví dụ: Nguyễn Văn A" />}
+          </Field>
+          <Field label="Số điện thoại" error={errors.phone}>
+            {(p) => <input {...p} {...field('phone')} type="tel" maxLength={20} autoComplete="tel" placeholder="Ví dụ: 0901234567" />}
+          </Field>
+          <Field label="Địa chỉ nhận hàng" error={errors.address}>
+            {(p) => (
+              <textarea
+                {...p}
+                {...field('address')}
+                rows={3}
+                maxLength={500}
+                autoComplete="street-address"
+                placeholder="Số nhà, đường, phường, quận, tỉnh hoặc thành phố"
+              />
+            )}
+          </Field>
+          <div className="cod-box">
+            <Icon name="cash" size={28} />
+            <div>
+              <strong>Thanh toán khi nhận hàng</strong>
+              <p>Bạn trả tiền mặt cho người giao khi nhận được hàng.</p>
             </div>
-          )}
+          </div>
+        </section>
 
-          <button className="btn btn-primary btn-block" disabled={submitting}>
-            {submitting ? 'Đang đặt hàng…' : `Đặt hàng · ${vnd(cart.total)}`}
-          </button>
-          <p className="muted small">Thanh toán khi nhận hàng (COD). Giá cuối cùng do hệ thống xác nhận khi tạo đơn.</p>
-        </form>
+        <Ticket
+          top={
+            <>
+              <h2>Đơn của bạn</h2>
+              <ul className="mini-lines">
+                {cart.lines.map((l) => (
+                  <li key={l.product_id}>
+                    <div className="thumb thumb-sm">
+                      <ProductImage src={l.image_url} alt="" category={l.category} />
+                    </div>
+                    <span>
+                      {l.name} <strong>×{l.quantity}</strong>
+                    </span>
+                    <strong>{vnd(l.price * l.quantity)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </>
+          }
+        >
+          <Total value={cart.total} />
+          {failure !== undefined && <OrderFailure error={failure} />}
+          <Button type="submit" size="lg" block busy={phase !== 'edit'} icon={retry ? 'refresh' : undefined}>
+            {phase !== 'edit' ? 'Đang gửi đơn' : retry ? 'Thử lại' : 'Đặt hàng'}
+          </Button>
+        </Ticket>
+      </form>
+    </div>
+  )
+}
 
-        <aside className="panel summary-panel">
-          <h2>Đơn hàng ({cart.count} sp)</h2>
-          <ul className="mini-lines">
-            {cart.lines.map((l) => (
-              <li key={l.product_id}>
-                <span>
-                  {l.quantity} × {l.name}
-                </span>
-                <span>{vnd(l.price * l.quantity)}</span>
-              </li>
-            ))}
-          </ul>
-          <Summary count={cart.count} total={cart.total} />
-          <Link to="/cart" className="btn btn-ghost btn-block">
-            ← Sửa giỏ hàng
-          </Link>
-        </aside>
-      </div>
-    </>
+function OrderFailure({ error }: { error: unknown }) {
+  const e = error instanceof ApiError ? error : undefined
+  if (e?.code === 'OUT_OF_STOCK' || e?.code === 'NOT_FOUND') {
+    return (
+      <Alert title={`${e.detail || e.message}.`} requestId={e.requestId}>
+        <Link to="/cart">Về giỏ hàng để {e.code === 'OUT_OF_STOCK' ? 'sửa số lượng' : 'xóa sản phẩm này'}</Link>
+      </Alert>
+    )
+  }
+  if (e?.code === 'VALIDATION_ERROR') return <Alert title={e.display} requestId={e.requestId} />
+  if (e?.code === 'NETWORK') {
+    // Mất mạng giữa chừng: không biết chắc máy chủ đã nhận đơn hay chưa
+    return (
+      <Alert title="Không kết nối được máy chủ.">
+        <span>Thông tin và giỏ hàng của bạn vẫn còn. Kiểm tra mạng rồi thử lại.</span>
+      </Alert>
+    )
+  }
+  return (
+    <Alert title="Chưa gửi được đơn hàng vì máy chủ gặp lỗi." requestId={e?.requestId}>
+      <span>Thông tin và giỏ hàng của bạn vẫn còn. Hãy thử lại.</span>
+    </Alert>
   )
 }

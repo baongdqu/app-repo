@@ -1,168 +1,214 @@
-import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
+import hero from '../assets/hero.jpg'
 import { api, type Category, type Product } from '../lib/api'
-import { useCart } from '../lib/cart'
+import { maxQty, useCart } from '../lib/cart'
 import { CATEGORIES, CATEGORY_LABEL, vnd } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useAsync } from '../lib/useAsync'
-import { CategoryTag, Empty, ErrorState, Pagination, ProductImage, Spinner, StockNote } from '../components/ui'
+import { useListParams } from '../lib/useListParams'
+import { Icon } from '../components/Icon'
+import {
+  Button,
+  CategoryTag,
+  FilterKeys,
+  LoadError,
+  Loading,
+  Notice,
+  Pagination,
+  ProductImage,
+  SearchBox,
+  Skeleton,
+  StockNote,
+} from '../components/ui'
 
-const TABS: ('' | Category)[] = ['', ...CATEGORIES]
 const PAGE_SIZE = 12
+const FILTERS = [{ value: '', label: 'Tất cả' }, ...CATEGORIES.map((c) => ({ value: c as string, label: CATEGORY_LABEL[c] }))]
 
 export function Home() {
-  const [params, setParams] = useSearchParams()
-  const rawCat = params.get('category') ?? ''
-  const category = (CATEGORIES as string[]).includes(rawCat) ? rawCat : ''
-  const q = params.get('q') ?? ''
-  const page = Math.max(1, Number(params.get('page')) || 1)
-
-  const update = (next: Record<string, string>) => {
-    const p = new URLSearchParams(params)
-    for (const [k, v] of Object.entries(next)) {
-      if (v) p.set(k, v)
-      else p.delete(k)
-    }
-    if (!('page' in next)) p.delete('page')
-    setParams(p)
-  }
+  const list = useListParams()
+  const category = list.get('category', CATEGORIES)
+  const q = list.get('q').slice(0, 100)
+  const { page } = list
 
   const { data, error, loading, reload } = useAsync(
-    () => api.listProducts({ category, q, page, size: PAGE_SIZE }),
+    (signal) => api.listProducts({ category, q, page, size: PAGE_SIZE }, signal),
     [category, q, page],
   )
 
+  const goPage = (n: number) => {
+    list.setPage(n)
+    document.getElementById('san-pham')?.scrollIntoView()
+  }
+
   return (
     <>
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="eyebrow">Mechanical keyboard store</p>
-          <h1>
-            Mỗi phím gõ là
-            <br />
-            một <span className="accent">trải nghiệm</span>.
-          </h1>
-          <p className="muted">Bàn phím cơ, switch và keycap chọn lọc. Thanh toán khi nhận hàng, giao nhanh toàn quốc.</p>
+      <Hero />
+      <div className="page">
+        <div id="san-pham" className="shelf-head">
+          <h2>Trên kệ hôm nay</h2>
+          <span role="status">{data && !error && `${data.total} sản phẩm`}</span>
         </div>
-        <div className="hero-keys" aria-hidden>
-          {['Esc', 'K', 'E', 'Y', 'L', 'A', 'B', '↵'].map((k, i) => (
-            <span key={k} className={`hk ${k === 'Esc' || k === '↵' ? 'hk-accent' : ''}`} style={{ animationDelay: `${i * 90}ms` }}>
-              {k}
-            </span>
-          ))}
+        <div className="toolbar">
+          <FilterKeys label="Loại sản phẩm" value={category} options={FILTERS} href={(v) => list.href({ category: v })} />
+          <SearchBox value={q} onSearch={(v) => list.update({ q: v })} />
         </div>
-      </section>
 
-      <div className="toolbar">
-        <div className="tabs" role="tablist" aria-label="Loại sản phẩm">
-          {TABS.map((t) => (
-            <button
-              key={t || 'all'}
-              role="tab"
-              aria-selected={category === t}
-              className={`tab ${category === t ? 'tab-active' : ''}`}
-              onClick={() => update({ category: t })}
-            >
-              {t ? CATEGORY_LABEL[t] : 'Tất cả'}
-            </button>
-          ))}
-        </div>
-        {/* key={q}: ô tìm kiếm reset theo URL (vd khi bấm "Xóa bộ lọc") */}
-        <SearchBox key={q} initial={q} onSearch={(v) => update({ q: v })} />
-      </div>
-
-      {loading && !data ? (
-        <Spinner label="Đang tải sản phẩm…" />
-      ) : error ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : data && data.items.length === 0 ? (
-        <Empty title={q ? `Không có sản phẩm nào khớp "${q}"` : 'Không có sản phẩm phù hợp'}>
-          {(q || category) && (
-            <button className="btn btn-ghost" onClick={() => setParams({})}>
-              Xóa bộ lọc
-            </button>
-          )}
-        </Empty>
-      ) : (
-        data && (
+        {error ? (
+          <LoadError error={error} what="Danh sách sản phẩm" onRetry={reload} />
+        ) : !data ? (
+          <GridSkeleton />
+        ) : data.items.length === 0 ? (
+          <NoProducts q={q} category={category as Category | ''} beyond={data.total > 0} onReset={list.reset} onFirst={() => goPage(1)} />
+        ) : (
           <>
-            <p className="muted result-count">
-              {data.total} sản phẩm{q && <> cho “{q}”</>}
-            </p>
             <div className={`grid ${loading ? 'is-loading' : ''}`}>
-              {data.items.map((p) => (
-                <ProductCard key={p.id} p={p} />
+              {data.items.map((p, i) => (
+                <ProductCard key={p.id} p={p} wide={i < 2} />
               ))}
             </div>
-            <Pagination page={data.page} size={data.size} total={data.total} onChange={(p) => update({ page: String(p) })} />
+            <Pagination page={data.page} size={data.size} total={data.total} onChange={goPage} />
           </>
-        )
-      )}
+        )}
+      </div>
     </>
   )
 }
 
-function ProductCard({ p }: { p: Product }) {
+const SLOGAN = 'BÀN PHÍM CƠ ✦ SWITCH ✦ KEYCAP ✦ THANH TOÁN KHI NHẬN HÀNG ✦ KHÔNG CẦN TÀI KHOẢN ✦ '.repeat(2)
+
+function Hero() {
+  return (
+    <>
+      <section className="hero halftone">
+        <div className="hero-inner">
+          <div className="hero-copy">
+            <h1>
+              Gõ cho đã tay,
+              <br />
+              nhìn cho <br className="wide-only" />
+              đã mắt.
+            </h1>
+            <p>Bàn phím cơ, switch và keycap. Đặt hàng không cần tài khoản, trả tiền khi nhận hàng.</p>
+            <a href="#san-pham" className="btn btn-primary btn-lg">
+              <Icon name="down" />
+              <span>Xem sản phẩm</span>
+            </a>
+          </div>
+          <div className="hero-arch">
+            <img src={hero} alt="Bàn phím cơ với keycap kem, xanh ngọc và cam" />
+          </div>
+        </div>
+        <svg className="hero-wave" aria-hidden="true" viewBox="0 0 1440 90" preserveAspectRatio="none">
+          <path d="M0 50Q120 0 260 40T540 46T820 38T1110 48T1440 30V90H0z" fill="currentColor" />
+        </svg>
+      </section>
+      <div className="marquee" aria-hidden="true">
+        <div>
+          <span>{SLOGAN}</span>
+          <span>{SLOGAN}</span>
+        </div>
+      </div>
+    </>
+  )
+}
+
+function ProductCard({ p, wide }: { p: Product; wide: boolean }) {
   const cart = useCart()
   const toast = useToast()
-  const canAdd = p.stock > cart.qtyOf(p.id)
+  const out = p.stock <= 0
+  const full = !out && cart.qtyOf(p.id) >= maxQty(p.stock)
 
   return (
-    <article className="card">
-      <Link to={`/products/${p.id}`} className="card-media">
-        <ProductImage src={p.image_url} alt={p.name} category={p.category} label={p.brand} />
-        {p.stock === 0 && <span className="sold-out">Hết hàng</span>}
+    <article className={`card ${wide ? 'card-wide' : ''} ${out ? 'is-out' : ''}`}>
+      <Link to={`/products/${p.id}`} className={`mat mat-${p.category}`} aria-label={`Xem ${p.name}`} tabIndex={-1}>
+        <div className={`photo photo-${p.category}`}>
+          <ProductImage src={p.image_url} alt="" category={p.category} />
+        </div>
       </Link>
       <div className="card-body">
         <div className="card-meta">
           <CategoryTag category={p.category} />
-          {p.brand && <span className="muted small">{p.brand}</span>}
+          {p.brand && <span>{p.brand}</span>}
         </div>
-        <Link to={`/products/${p.id}`} className="card-title">
-          {p.name}
-        </Link>
-        <div className="card-foot">
-          <div>
-            <div className="price">{vnd(p.price)}</div>
-            <StockNote stock={p.stock} />
-          </div>
-          <button
-            className="btn btn-primary btn-sm"
-            disabled={!canAdd}
-            title={p.stock > 0 && !canAdd ? 'Đã đạt số lượng tối đa trong giỏ' : undefined}
-            onClick={() => {
-              cart.add(p)
-              toast.success(`Đã thêm "${p.name}" vào giỏ`)
-            }}
-          >
-            {p.stock === 0 ? 'Hết' : canAdd ? '+ Giỏ' : 'Đủ SL'}
-          </button>
+        <h3>
+          <Link to={`/products/${p.id}`}>{p.name}</Link>
+        </h3>
+        <div className="card-price">
+          <span className="price">{vnd(p.price)}</span>
+          <StockNote stock={p.stock} />
         </div>
+        <Button
+          size="sm"
+          block
+          icon={out || full ? undefined : 'plus'}
+          disabled={out || full}
+          aria-label={out || full ? undefined : `Thêm ${p.name} vào giỏ`}
+          onClick={() => {
+            cart.add(p)
+            toast.show(
+              <>
+                Đã thêm <strong>{p.name}</strong> vào giỏ.
+              </>,
+            )
+          }}
+        >
+          {out ? 'Hết hàng' : full ? 'Đã đủ trong giỏ' : 'Thêm vào giỏ'}
+        </Button>
       </div>
     </article>
   )
 }
 
-function SearchBox({ initial, onSearch }: { initial: string; onSearch: (v: string) => void }) {
-  const [value, setValue] = useState(initial)
+function NoProducts({
+  q,
+  category,
+  beyond,
+  onReset,
+  onFirst,
+}: {
+  q: string
+  category: Category | ''
+  beyond: boolean
+  onReset: () => void
+  onFirst: () => void
+}) {
+  if (beyond) {
+    return (
+      <Notice title="Trang này không có sản phẩm" text="Danh sách đã ngắn lại. Bạn quay về trang đầu nhé.">
+        <Button onClick={onFirst}>Về trang đầu</Button>
+      </Notice>
+    )
+  }
+  const inCategory = category && ` trong loại ${CATEGORY_LABEL[category]}`
+  if (!q && !category) return <Notice title="Kệ hàng đang trống" text="Cửa hàng chưa có sản phẩm nào. Bạn quay lại sau nhé." />
   return (
-    <form
-      className="search"
-      role="search"
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSearch(value.trim())
-      }}
+    <Notice
+      title="Không tìm thấy sản phẩm nào"
+      text={q ? `Không có sản phẩm nào khớp với “${q}”${inCategory}.` : `Chưa có sản phẩm nào${inCategory}.`}
     >
-      <input
-        type="search"
-        placeholder="Tìm theo tên…"
-        aria-label="Tìm sản phẩm"
-        value={value}
-        maxLength={100}
-        onChange={(e) => setValue(e.target.value)}
-      />
-      <button className="btn btn-dark btn-sm">Tìm</button>
-    </form>
+      <Button icon="x" onClick={onReset}>
+        Xóa bộ lọc
+      </Button>
+    </Notice>
+  )
+}
+
+function GridSkeleton() {
+  return (
+    <Loading>
+      <div className="grid">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className={`card sk-card ${i < 2 ? 'card-wide' : ''}`}>
+            <Skeleton />
+            <div className="card-body">
+              <Skeleton />
+              <Skeleton />
+              <Skeleton />
+              <Skeleton className="sk-pill" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </Loading>
   )
 }
