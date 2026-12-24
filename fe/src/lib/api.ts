@@ -100,7 +100,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
     })
-  } catch {
+  } catch (e) {
+    if (init?.signal?.aborted) throw e // bị hủy có chủ đích, không phải mất mạng
     throw new ApiError(0, 'NETWORK', '')
   }
 
@@ -135,18 +136,19 @@ const qs = (params: Record<string, string | number | undefined>) => {
 const json = (method: string, data: unknown): RequestInit => ({ method, body: JSON.stringify(data) })
 
 export const api = {
-  version: () => request<Version>('/version'),
+  version: (signal?: AbortSignal) => request<Version>('/version', { signal }),
 
-  listProducts: (p: { category?: string; q?: string; page?: number; size?: number }) =>
-    request<Page<Product>>(`/products${qs(p)}`),
-  getProduct: (id: number) => request<Product>(`/products/${id}`),
+  listProducts: (p: { category?: string; q?: string; page?: number; size?: number }, signal?: AbortSignal) =>
+    request<Page<Product>>(`/products${qs(p)}`, { signal }),
+  getProduct: (id: number, signal?: AbortSignal) => request<Product>(`/products/${id}`, { signal }),
   createProduct: (in_: ProductInput) => request<Product>('/products', json('POST', in_)),
   updateProduct: (id: number, in_: ProductInput) => request<Product>(`/products/${id}`, json('PUT', in_)),
   deleteProduct: (id: number) => request<void>(`/products/${id}`, { method: 'DELETE' }),
 
   createOrder: (in_: CreateOrderInput) => request<Order>('/orders', json('POST', in_)),
-  getOrder: (code: string) => request<Order>(`/orders/${encodeURIComponent(code)}`),
-  listOrders: (p: { status?: string; page?: number; size?: number }) => request<Page<Order>>(`/orders${qs(p)}`),
+  getOrder: (code: string, signal?: AbortSignal) => request<Order>(`/orders/${encodeURIComponent(code)}`, { signal }),
+  listOrders: (p: { status?: string; page?: number; size?: number }, signal?: AbortSignal) =>
+    request<Page<Order>>(`/orders${qs(p)}`, { signal }),
   updateOrderStatus: (code: string, status: OrderStatus) =>
     request<Order>(`/orders/${encodeURIComponent(code)}/status`, json('PATCH', { status })),
 }

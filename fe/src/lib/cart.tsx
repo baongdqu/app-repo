@@ -21,15 +21,25 @@ interface CartCtx {
   setQty: (id: number, qty: number) => void
   remove: (id: number) => void
   clear: () => void
+  /** Cập nhật giá, tồn kho mới nhất từ API; `null` = sản phẩm không còn bán. */
+  sync: (id: number, p: Product | null) => void
+  /** Giỏ chưa đặt được: có dòng vượt tồn kho hoặc quá nhiều sản phẩm khác nhau. */
+  blocked: boolean
 }
 
 const KEY = 'keylab.cart.v2'
-const MAX_QTY = 100 // khớp giới hạn maxQtyPerItem ở backend
+const MAX_QTY = 100 // khớp maxQtyPerItem ở backend
+/** Số sản phẩm khác nhau tối đa mỗi đơn – khớp maxItemsPerOrder ở backend. */
+// oxlint-disable-next-line react/only-export-components
+export const MAX_LINES = 20
+/** Số lượng tối đa của một sản phẩm trong một đơn. */
+// oxlint-disable-next-line react/only-export-components
+export const maxQty = (stock: number) => Math.min(Math.max(stock, 0), MAX_QTY)
 const Ctx = createContext<CartCtx | null>(null)
 
 const isLine = (v: unknown): v is CartLine => {
   const l = v as CartLine
-  return !!l && Number.isInteger(l.product_id) && typeof l.name === 'string' && Number.isInteger(l.quantity) && l.quantity > 0
+  return !!l && Number.isInteger(l.product_id) && typeof l.name === 'string' && Number.isInteger(l.quantity) && l.quantity > 0 && Number.isFinite(l.price) && Number.isFinite(l.stock)
 }
 
 function load(): CartLine[] {
@@ -43,7 +53,7 @@ function load(): CartLine[] {
   }
 }
 
-const clampQty = (qty: number, stock: number) => Math.max(1, Math.min(qty, MAX_QTY, Math.max(stock, 1)))
+const clampQty = (qty: number, stock: number) => Math.max(1, Math.min(qty, maxQty(stock)))
 
 export function CartProvider({ children }: { children: ReactNode }) {
   const [lines, setLines] = useState<CartLine[]>(load)
@@ -80,6 +90,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const remove = useCallback((id: number) => setLines((ls) => ls.filter((l) => l.product_id !== id)), [])
   const clear = useCallback(() => setLines([]), [])
+  const sync = useCallback((id: number, p: Product | null) => {
+    setLines((ls) =>
+      ls.map((l) => {
+        if (l.product_id !== id) return l
+        if (!p) return { ...l, stock: 0 }
+        return { ...l, name: p.name, category: p.category, price: p.price, image_url: p.image_url, stock: p.stock }
+      }),
+    )
+  }, [])
 
   const value = useMemo<CartCtx>(
     () => ({
@@ -91,8 +110,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setQty,
       remove,
       clear,
+      sync,
+      blocked: lines.length > MAX_LINES || lines.some((l) => l.quantity > maxQty(l.stock)),
     }),
-    [lines, add, setQty, remove, clear],
+    [lines, add, setQty, remove, clear, sync],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

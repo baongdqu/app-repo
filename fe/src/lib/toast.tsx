@@ -1,19 +1,18 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { Icon, type IconName } from '../components/Icon'
 import { ApiError } from './api'
 
-type Kind = 'success' | 'error' | 'info'
 interface Toast {
   id: number
-  kind: Kind
-  text: string
+  icon: IconName
+  text: ReactNode
   sub?: string
 }
 
 interface ToastCtx {
-  show: (kind: Kind, text: string, sub?: string) => void
-  success: (text: string) => void
+  show: (text: ReactNode, icon?: IconName) => void
   /** Hiện lỗi API kèm request_id để tra log (Loki/Grafana). */
-  error: (err: unknown) => void
+  error: (err: unknown, text?: ReactNode) => void
 }
 
 const Ctx = createContext<ToastCtx | null>(null)
@@ -24,40 +23,39 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
 
-  const show = useCallback(
-    (kind: Kind, text: string, sub?: string) => {
+  const push = useCallback(
+    (t: Omit<Toast, 'id'>, ms: number) => {
       const id = ++seq
-      setToasts((t) => [...t.slice(-3), { id, kind, text, sub }])
-      setTimeout(() => dismiss(id), kind === 'error' ? 7000 : 4000)
+      setToasts((ts) => [...ts.slice(-2), { id, ...t }])
+      setTimeout(() => dismiss(id), ms)
     },
     [dismiss],
   )
 
   const value = useMemo<ToastCtx>(
     () => ({
-      show,
-      success: (text) => show('success', text),
-      error: (err) => {
-        if (err instanceof ApiError) show('error', err.display, err.requestId ? `request_id: ${err.requestId}` : undefined)
-        else show('error', 'Có lỗi xảy ra')
+      show: (text, icon = 'check') => push({ icon, text }, 4000),
+      error: (err, text) => {
+        const e = err instanceof ApiError ? err : undefined
+        push({ icon: 'warn', text: text ?? e?.display ?? 'Có lỗi xảy ra', sub: e?.requestId }, 7000)
       },
     }),
-    [show],
+    [push],
   )
 
   return (
     <Ctx.Provider value={value}>
       {children}
-      <div className="toasts" role="status" aria-live="polite">
+      <div className="toasts" role="status">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.kind}`}>
-            <span className="toast-dot" aria-hidden />
+          <div key={t.id} className="toast">
+            <Icon name={t.icon} size={20} />
             <div className="toast-body">
-              <div>{t.text}</div>
-              {t.sub && <code className="toast-sub">{t.sub}</code>}
+              {t.text}
+              {t.sub && <small>Mã yêu cầu: {t.sub}</small>}
             </div>
-            <button className="toast-close" onClick={() => dismiss(t.id)} aria-label="Đóng thông báo">
-              ✕
+            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Đóng thông báo">
+              <Icon name="x" />
             </button>
           </div>
         ))}

@@ -1,6 +1,6 @@
 # Frontend – KeyLab
 
-React 19 + Vite 8 + TypeScript + React Router. Không dùng thư viện UI; toàn bộ style ở `src/styles.css` (tự đổi light/dark theo hệ điều hành).
+React 19 + Vite 8 + TypeScript + React Router. Không dùng thư viện UI. Giao diện 70s retro: biến màu, chữ ở `src/tokens.css`, style ở `src/styles.css` (tự đổi light/dark theo hệ điều hành). Font Fraunces và Space Mono nằm sẵn trong bản build.
 
 ## Chạy dev
 
@@ -24,15 +24,19 @@ npm run dev          # http://localhost:3000, /api được proxy sang http://lo
 ```
 src/
 ├── main.tsx              # router
+├── tokens.css            # biến màu, chữ, bo góc, đổ bóng
 ├── styles.css
+├── assets/               # ảnh đầu trang, hoa, ảnh thay thế theo loại, logo
 ├── lib/
 │   ├── api.ts            # gọi /api, kiểu dữ liệu, map error.code → câu tiếng Việt
 │   ├── cart.tsx          # giỏ hàng (localStorage)
 │   ├── toast.tsx         # thông báo
-│   ├── useAsync.ts       # hook tải dữ liệu (loading / error / reload)
-│   └── format.ts         # tiền VND, nhãn trạng thái
-├── components/           # Layout (header, footer hiện version), ui.tsx
-└── pages/                # Home, ProductDetail, Cart, Checkout, Orders, AdminProducts, AdminOrders
+│   ├── useAsync.ts       # hook tải dữ liệu (loading / error / reload, bỏ phản hồi cũ)
+│   ├── useListParams.ts  # bộ lọc và số trang nằm trên URL
+│   ├── useMedia.ts       # chọn bảng hay thẻ theo bề rộng màn hình
+│   └── format.ts         # tiền VND, ngày giờ, nhãn trạng thái
+├── components/           # Layout, ui (nút, ô nhập, nhãn…), Dialog, ProductForm, Icon, ErrorBoundary
+└── pages/                # Home, ProductDetail, Cart, Checkout, Orders, AdminProducts, AdminOrders, NotFound
 ```
 
 | Trang | Đường dẫn |
@@ -42,7 +46,7 @@ src/
 | Giỏ hàng | `/cart` |
 | Đặt hàng | `/checkout` |
 | Tra cứu đơn | `/orders`, `/orders/:code` |
-| Quản trị | `/admin/products`, `/admin/orders` |
+| Quản trị | `/admin/products` (`?category=&q=&page=`), `/admin/orders` (`?status=&page=`) |
 
 ## Docker
 

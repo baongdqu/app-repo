@@ -1,0 +1,75 @@
+/* KeyLab design tokens. Sinh từ đúng nguồn của bản mock. */
+:root {
+  color-scheme: light;
+  --bg: #F4F1DE;
+  --surface: #FFFBEE;
+  --surface-2: #EADFBF;
+  --text: #3B2A20;
+  --text-muted: #6A5647;
+  --border: #4A3B32;
+  --shadow: #3B2A20;
+  --accent: #B84A00;
+  --on-accent: #FFFBEE;
+  --success: #4F5B22;
+  --danger: #A32A1C;
+  --hero-bg: #FFCB3D;
+  --hero-text: #3B2A20;
+  --mat-keyboard: #FFCB3D;
+  --mat-switch: #F6B583;
+  --mat-keycap: #8E9A4E;
+  --footer-bg: #2A1C15;
+
+  /* Màu cố định, không đổi theo chế độ */
+  --mustard: #FFCB3D;
+  --orange: #E8742C;
+  --rust: #B84A00;
+  --peach: #F6B583;
+  --avocado: #5F6B2D;
+  --chocolate: #2A1C15;
+  --cream: #FFFBEE;
+  --danger-solid: #A32A1C;
+  --badge-border: #4A3B32;
+
+  --font-display: "Fraunces Variable", Fraunces, "Cooper Black", Georgia, serif;
+  --font-body: "Space Mono", ui-monospace, monospace;
+  --display-axes: "SOFT" 100, "WONK" 1;
+
+  --radius-key: 14px;
+  --radius-input: 18px;
+  --radius-panel: 28px;
+  --radius-card: 30px;
+  --radius-pill: 999px;
+  --photo-keyboard: 22px;
+  --photo-switch: 120px 120px 18px 18px;
+  --photo-keycap: 64px 16px 64px 16px;
+
+  --border-w: 3px;
+  --shadow-button: 4px 4px 0 var(--shadow);
+  --shadow-key: 0 5px 0 var(--shadow);
+  --shadow-card: 6px 6px 0 var(--shadow);
+  --shadow-dialog: 8px 8px 0 var(--shadow);
+  --container: 1296px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #2A1C15;
+    --surface: #3A291F;
+    --surface-2: #4B372A;
+    --text: #FAF0D7;
+    --text-muted: #D6C1A0;
+    --border: #C9AA78;
+    --shadow: #120A06;
+    --accent: #F59A4A;
+    --on-accent: #2A1C15;
+    --success: #C6D27C;
+    --danger: #FF9D8A;
+    --hero-bg: #6B2F0E;
+    --hero-text: #FFE9B0;
+    --mat-keyboard: #B8860B;
+    --mat-switch: #A85A24;
+    --mat-keycap: #5F6B2D;
+    --footer-bg: #120A06;
+  }
+}
