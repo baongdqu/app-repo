@@ -135,7 +135,7 @@ function Footer() {
         <div className="footer-inner">
           <div className="footer-row">
             <Logo />
-            <span>Đồ án DevOps</span>
+            <span>Đồ án DevOps · NT548.R11</span>
             <span className="footer-status">
               <span>
                 {h.state === 'up' && `Phiên bản ${h.v.version}${commit}`}
